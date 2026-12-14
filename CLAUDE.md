@@ -18,6 +18,19 @@ Files/Folders) — no Python, no `swat` requirement for Compute. See
   supporting helpers (PKCE generation, redirect/code parsing, token
   exchange — the exchange call has its own 30s timeout, since it's the
   one REST call in the package that doesn't go through `.viya_req()`).
+- `R/credentials.R` — saved logins: `viya_login()` writes its refresh
+  token (never the access token) to `credentials.json` under
+  `tools::R_user_dir("viyar", "config")` (option
+  `viyar.credentials_file`), keyed by URL, mode 0600, atomic rename. This
+  is how `quarto render` signs in outside Workbench: it knits in a new R
+  process whose in-memory `.token_cache` is empty. `.viya_cache_token()`
+  re-saves a rotated refresh token when `.token_cache$persist` is set.
+  `viya_config()` falls back to the URL of the only saved login.
+  `viya_logout()` deletes it. Tests: `helper-cache.R` points the option
+  at a non-existent temp path for the whole suite, so a developer's real
+  saved login can never leak into a test (e.g. as a URL picked up by
+  `viya_config()`); `local_cred_file()` gives a test its own file. Design:
+  `docs/superpowers/specs/2026-12-10-quarto-render-auth-design.md`.
 - `R/utils.R` — `.viya_req()` is the single internal request builder
   every other file goes through: bearer auth, timeout, retry on
   transient 429/503 (matching httr2's own safe default — 500/502/504 are
@@ -346,7 +359,8 @@ caller who already has a session passes `h$token`/`h$base`.
 
 Resolution order in `viya_token()`:
 
-1. `VIYA_TOKEN` env var.
+1. `VIYA_TOKEN` env var -- unless `.jwt_exp()` shows it expired; then
+   it warns and falls through (a non-JWT token is trusted as before).
 2. A still-fresh cached token (from either of the paths below).
 3. Posit Workbench managed OAuth via `rstudioapi::findOAuthIntegration()`/
    `getOAuthCredentials()` (name regex: `viya_config()$wb_integration`,
@@ -376,7 +390,11 @@ Resolution order in `viya_token()`:
    `quarto render` run entirely outside Workbench).
 4. A cached SSO token from `viya_login()`, refreshed via its
    `refresh_token` if expired.
-5. Otherwise: an error pointing at `viya_login()`/`VIYA_TOKEN`.
+5. The saved login from `R/credentials.R`, refreshed for
+   `viya_config()$url`. A failed refresh errors with "run viya_login()
+   again"; the entry is kept, since a network failure looks the same.
+6. Otherwise: an error pointing at `viya_login()`/`VIYA_TOKEN`, with
+   render-specific advice when `knitr.in.progress` is set.
 
 `viya_login(url, client_id = "vscode-positron")` drives an OAuth
 authorization-code + PKCE flow against `{url}/SASLogon/oauth/authorize`
@@ -462,7 +480,8 @@ Two tiers, both testthat 3e, run locally (no CI wiring yet):
   This is what `viya_session()`'s `tries`/`wait` retry exists for; a
   single 500 is not a defect. A run with `tries = 1` will fail often.
 - `viya_login()` errors up front in a non-interactive session (it needs
-  a pasted code); use `VIYA_TOKEN` there. SAS Logon answers "The request
+  a pasted code); run it once interactively (the saved login then serves
+  non-interactive sessions) or use `VIYA_TOKEN`. SAS Logon answers "The request
   is invalid" for an unregistered `client_id` or `redirect_uri`, with no
   hint of which; the README and help page say to override both.
 - `viya_login()`'s `redirect_uri` defaults to the OAuth out-of-band value

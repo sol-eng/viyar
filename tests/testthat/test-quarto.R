@@ -590,3 +590,32 @@ test_that("the sas knitr engine is registered when the package loads and knitr i
   skip_if_not_installed("knitr")
   expect_identical(knitr::knit_engines$get("sas"), .viya_sas_engine)
 })
+
+test_that("a failed chunk's error lists every ERROR line and says to fix them", {
+  msg <- .viya_job_failure_message(
+    "error", list("NOTE: a", "ERROR: first", "NOTE: b", "ERROR: second"), 300)
+  expect_match(msg, "SAS job failed (state: \"error\")", fixed = TRUE)
+  expect_match(msg, "ERROR: first\nERROR: second", fixed = TRUE)
+  expect_match(msg, "Fix the ERROR lines", fixed = TRUE)
+  expect_match(msg, "viya.error: true", fixed = TRUE)
+  expect_false(grepl("earlier chunk", msg))
+})
+
+test_that("a failed chunk with no ERROR line points at an earlier chunk's sticky error", {
+  msg <- .viya_job_failure_message("error", list("NOTE: ok"), 300)
+  expect_match(msg, "Last lines of the SAS log:\nNOTE: ok", fixed = TRUE)
+  expect_match(msg, "earlier chunk may have failed", fixed = TRUE)
+  expect_match(msg, "fresh viya_session()", fixed = TRUE)
+})
+
+test_that("a chunk still running at the deadline is reported as a timeout", {
+  msg <- .viya_job_failure_message("running", list(), 300)
+  expect_match(msg, "did not finish within 300 seconds", fixed = TRUE)
+  expect_match(msg, "viya.timeout_s", fixed = TRUE)
+})
+
+test_that("more than 10 ERROR lines are capped and counted", {
+  msg <- .viya_job_failure_message("error", as.list(sprintf("ERROR: %d", 1:12)), 300)
+  expect_match(msg, "first 10 of 12", fixed = TRUE)
+  expect_false(grepl("ERROR: 11", msg, fixed = TRUE))
+})

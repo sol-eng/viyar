@@ -15,10 +15,29 @@
     nzchar(Sys.getenv("RS_SERVER_ADDRESS"))
 }
 
-.viya_no_token_error <- function() {
-  msg <- paste0("No Viya token available. Set VIYA_TOKEN, run inside Posit ",
-                "Workbench with a matching OAuth integration, or call ",
-                "viya_login() to authenticate interactively.")
+.viya_rendering <- function() isTRUE(getOption("knitr.in.progress"))
+
+.viya_no_token_error <- function(expired_env = NULL) {
+  msg <- "No Viya token available."
+  if (!is.null(expired_env))
+    msg <- paste0(msg, " VIYA_TOKEN is set but expired at ",
+                  format(expired_env, usetz = TRUE), ", so it was ignored.")
+  if (.viya_rendering()) {
+    msg <- paste0(
+      msg, " This is a Quarto/knitr render, which runs in a new R process ",
+      "and can't open a browser to sign in. To fix it, do one of these:",
+      "\n* Run viya_login(url = \"https://your-viya-host\") once in the R ",
+      "console, then render again. viyar saves the login on this machine, ",
+      "and renders reuse it.",
+      "\n* On CI or Posit Connect, set the VIYA_TOKEN environment variable ",
+      "(and VIYA_URL).",
+      "\n* On Posit Workbench, sign in to the Viya OAuth integration from ",
+      "the session's home page.")
+  } else {
+    msg <- paste0(msg, " Set VIYA_TOKEN, run inside Posit Workbench with a ",
+                  "matching OAuth integration, or call viya_login() to ",
+                  "authenticate interactively.")
+  }
   if (.viya_in_workbench_session() &&
       !requireNamespace("rstudioapi", quietly = TRUE)) {
     msg <- paste0(msg, " Note: this looks like a Posit Workbench session, but ",
@@ -40,7 +59,8 @@
                   "Workbench session (env POSIT_PRODUCT/RS_SERVER_ADDRESS ",
                   "not set) -- e.g. local desktop R, or `quarto render` run ",
                   "outside Workbench entirely. Set VIYA_URL, call ",
-                  "viya_config(url = ...) explicitly, or use viya_login().")
+                  "viya_config(url = ...) explicitly, or use viya_login(url = ...) ",
+                  "-- a saved login supplies the URL to later sessions.")
   }
   msg
 }
@@ -56,7 +76,8 @@
 #' default `"cas-shared-default"`), and `wb_integration` (option
 #' `viyar.wb_integration` / env `VIYA_WB_INTEGRATION`, a regex matching the
 #' Posit Workbench managed-credential integration name, default
-#' `"^sas-viya$"`).
+#' `"^sas-viya$"`). If `url` is still unset and exactly one login is saved
+#' by [viya_login()], that login's URL is used.
 #'
 #' @param ... Named values to set, e.g.
 #'   `viya_config(url = "https://viya.example.com")`.
@@ -86,6 +107,9 @@ viya_config <- function(...) {
                     error = function(e) NULL)
     if (!is.null(int)) url <- .viya_url_from_integration(int) %||% ""
   }
+  # Last resort: the URL of the one login viya_login() saved. With
+  # several saved logins, the caller has to choose.
+  if (!nzchar(url)) url <- .viya_cred_single_url()
 
   cfg <- list(
     url = sub("/+$", "", url),
@@ -104,11 +128,13 @@ viya_config <- function(...) {
 
 #' Obtain a Viya access token
 #'
-#' Resolution order: the `VIYA_TOKEN` environment variable if set; a
-#' still-fresh cached token from a previous call; Posit Workbench managed
-#' OAuth credentials via `rstudioapi` (interactive Workbench sessions);
-#' a cached SSO token from [viya_login()], refreshed silently if it's
-#' expired or about to expire. On Posit Connect with viewer OAuth
+#' Resolution order: the `VIYA_TOKEN` environment variable if set (an
+#' expired one is skipped with a warning); a still-fresh cached token from
+#' a previous call; Posit Workbench managed OAuth credentials via
+#' `rstudioapi`; a cached SSO token from [viya_login()], refreshed
+#' silently if it's expired or about to expire; and finally the login
+#' [viya_login()] saved on disk, which is how a new R process (such as the
+#' one `quarto render` starts) signs in. On Posit Connect with viewer OAuth
 #' integrations, obtain the token yourself (e.g.
 #' `connectapi::get_oauth_credentials()` with the viewer session token) and
 #' pass it to [viya_session()] via its `token` argument.
@@ -123,7 +149,16 @@ viya_config <- function(...) {
 #' @export
 viya_token <- function(refresh = FALSE) {
   tok <- Sys.getenv("VIYA_TOKEN", unset = "")
-  if (nzchar(tok)) return(tok)
+  expired_env <- NULL
+  if (nzchar(tok)) {
+    exp <- .jwt_exp(tok)
+    # A token that isn't a JWT has no readable expiry: trust it as before.
+    if (is.na(exp) || exp > Sys.time() + 60) return(tok)
+    expired_env <- exp
+    warning("VIYA_TOKEN expired at ", format(exp, usetz = TRUE),
+            "; ignoring it and trying other sign-in methods. Replace it, ",
+            "or unset it to use a saved viya_login().", call. = FALSE)
+  }
 
   if (!refresh && !is.null(.token_cache$tok) &&
       (is.null(.token_cache$exp) || is.na(.token_cache$exp) ||
@@ -173,5 +208,23 @@ viya_token <- function(refresh = FALSE) {
     if (!is.null(resp)) return(.viya_cache_token(resp, .token_cache$client_id, refresh_url))
   }
 
-  stop(.viya_no_token_error())
+  url <- viya_config()$url
+  saved <- .viya_cred_get(url)
+  if (!is.null(saved$refresh_token)) {
+    resp <- tryCatch(
+      .viya_token_exchange(url, list(
+        grant_type = "refresh_token",
+        client_id = saved$client_id,
+        refresh_token = saved$refresh_token)),
+      error = function(e) e)
+    if (inherits(resp, "error"))
+      stop("The saved Viya login for ", url, " could not be refreshed: ",
+           conditionMessage(resp), "\nIt has probably expired or been ",
+           "revoked. Run viya_login(url = \"", url, "\") again in the R ",
+           "console, then retry", if (.viya_rendering()) " the render", ".",
+           call. = FALSE)
+    return(.viya_cache_token(resp, saved$client_id, url, persist = TRUE))
+  }
+
+  stop(.viya_no_token_error(expired_env), call. = FALSE)
 }

@@ -45,6 +45,7 @@ viya_session <- function(context = viya_config()$context,
   if (!length(hit)) stop("Context '", context, "' not found. Available:\n  ",
                          paste(ctxs$name, collapse = "\n  "))
   h <- list(token = token, base = url)
+  last_err <- NULL
   for (i in seq_len(tries)) {
     if (!viya_reachable(url)) {
       hint <- if (grepl("^https://", url))
@@ -65,11 +66,17 @@ viya_session <- function(context = viya_config()$context,
                             context = context, base = url),
                        class = "viyar"))
     }
-    message("attempt ", i, " failed: ",
-            substr(conditionMessage(res), 1, 120))
+    # Retrying can't fix a refused token or a missing permission.
+    status <- tryCatch(httr2::resp_status(res$resp), error = function(e) NA)
+    if (!is.na(status) && status %in% c(401L, 403L)) stop(res)
+    last_err <- conditionMessage(res)
+    message("attempt ", i, " failed: ", substr(last_err, 1, 120))
     Sys.sleep(wait)
   }
-  stop("could not start a compute session after ", tries, " attempts")
+  stop("could not start a compute session after ", tries, " attempts",
+       if (!is.null(last_err)) paste0(". Last error: ", last_err)
+       else paste0(": ", url, " was unreachable every time"),
+       call. = FALSE)
 }
 
 #' Print a viyar session handle

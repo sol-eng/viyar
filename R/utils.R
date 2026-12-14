@@ -6,10 +6,15 @@
 
 .viya_error_body <- function(resp) {
   body <- tryCatch(httr2::resp_body_json(resp), error = function(e) NULL)
-  if (is.null(body)) return(NULL)
   msg <- body[["message"]] %||% body[["error_description"]] %||% body[["error"]]
   rem <- body[["remediation"]]
-  out <- paste(c(msg, rem), collapse = " ")
+  # A 401 from any Viya service means the bearer token itself was
+  # refused; say which token and what to do, whatever the body holds.
+  hint <- if (httr2::resp_status(resp) == 401L)
+    paste0("Viya rejected the access token: it has expired or was issued ",
+           "for another server. Run viya_login() again in the R console, ",
+           "or replace VIYA_TOKEN.")
+  out <- paste(c(msg, rem, hint), collapse = " ")
   if (!nzchar(out)) return(NULL)
   out
 }

@@ -35,14 +35,53 @@ viya_submit_quarto <- function(h, code, output = "html", poll_s = 1,
   r <- viya_submit(h, code, poll_s = poll_s, timeout_s = timeout_s,
                    output = union(output, "log"))
   failed <- !identical(r$state, "completed")
-  if (failed && !error) {
-    tail_lines <- utils::tail(r$log, 5)
-    stop("SAS job did not complete (state: \"", r$state, "\")",
-         if (length(tail_lines)) paste0(":\n", paste(tail_lines, collapse = "\n")) else "",
-         call. = FALSE)
-  }
+  if (failed && !error)
+    stop(.viya_job_failure_message(r$state, r$log, timeout_s), call. = FALSE)
   if (!("log" %in% output) && !failed) r$log <- NULL
   r
+}
+
+# The error a failed `{sas}` chunk stops the render with: what happened,
+# the log lines that show why, and what to try next. The advice depends on
+# the case: ERROR lines point at the chunk's own code; a failed job with
+# no ERROR lines usually means SAS's sticky session error state from an
+# earlier chunk (see CLAUDE.md, "Known gaps"); a job still running hit
+# the timeout.
+.viya_job_failure_message <- function(state, log, timeout_s) {
+  log <- unlist(log)
+  timed_out <- state %in% c("running", "pending", "queued", "idle")
+  errors <- grep("^ERROR", log, value = TRUE)
+  head_line <- if (timed_out)
+    paste0("SAS job did not finish within ", timeout_s, " seconds (state: \"",
+           state, "\").")
+  else paste0("SAS job failed (state: \"", state, "\").")
+
+  shown <- if (length(errors)) {
+    c(paste0("SAS log errors", if (length(errors) > 10)
+               paste0(" (first 10 of ", length(errors), ")"), ":"),
+      utils::head(errors, 10))
+  } else if (length(log)) {
+    c("Last lines of the SAS log:", utils::tail(log, 5))
+  }
+
+  tips <- if (timed_out) {
+    c("Allow more time with the chunk option `#| viya.timeout_s: 900`.",
+      "Check that the compute server isn't overloaded or waiting on input.")
+  } else if (length(errors)) {
+    c("Fix the ERROR lines above in this chunk's SAS code.",
+      "To see the full SAS log in the document, add `#| viya.output: [log, html]`.")
+  } else {
+    c(paste0("The log shows no ERROR line, so an earlier chunk may have ",
+             "failed: SAS keeps a session in error state after any failure. ",
+             "Check earlier chunks, or start a fresh viya_session() in the ",
+             "setup chunk."),
+      "To see the full SAS log in the document, add `#| viya.output: [log, html]`.")
+  }
+  tips <- c(tips, paste0("To keep rendering and show the log instead of ",
+                         "stopping, add `#| viya.error: true`."))
+
+  paste(c(head_line, shown, "What to try:", paste0("* ", tips)),
+        collapse = "\n")
 }
 
 # Mirrors knitr's own eng_sql(): a chunk option given as a bare name (the
@@ -53,12 +92,15 @@ viya_submit_quarto <- function(h, code, output = "html", poll_s = 1,
 .viya_resolve_session <- function(session) {
   if (is.null(session))
     stop("The `sas` engine requires a `session` chunk option naming (or ",
-         "providing) a viyar handle, e.g. `#| session: h` (see viya_session()).",
-         call. = FALSE)
+         "providing) a viyar handle, e.g. `#| session: h` (see viya_session()). ",
+         "To set it for every chunk, add knitr::opts_chunk$set(session = \"h\") ",
+         "to the setup chunk.", call. = FALSE)
   h <- if (is.character(session) && length(session) == 1L) {
     if (!exists(session, envir = knitr::knit_global()))
       stop("`session: ", session, "` does not name any object in the knit ",
-           "environment -- did the setup chunk run viya_session()?", call. = FALSE)
+           "environment. Add `", session, " <- viya_session()` to an R chunk ",
+           "before this one, and check that chunk isn't `eval: false`.",
+           call. = FALSE)
     get(session, envir = knitr::knit_global())
   } else session
   if (!inherits(h, "viyar"))

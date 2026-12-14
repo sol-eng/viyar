@@ -24,7 +24,8 @@ env `VIYA_CONTEXT`, default `"SAS Studio compute context"`),
 default `"cas-shared-default"`), and `wb_integration` (option
 `viyar.wb_integration` / env `VIYA_WB_INTEGRATION`, a regex matching the
 Posit Workbench managed-credential integration name, default
-`"^sas-viya$"`).
+`"^sas-viya$"`). If `url` is still unset and exactly one login is saved
+by [viya_login()], that login's URL is used.
 }
 \examples{
 \dontrun{

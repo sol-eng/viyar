@@ -1,9 +1,3 @@
-mk_jwt <- function(exp) {
-  payload <- as.character(jsonlite::toJSON(list(exp = exp), auto_unbox = TRUE))
-  seg <- chartr("+/", "-_", sub("=+$", "", openssl::base64_encode(charToRaw(payload))))
-  paste("h", seg, "s", sep = ".")
-}
-
 test_that("VIYA_TOKEN env var always wins", {
   withr::local_envvar(VIYA_TOKEN = "env-token")
   expect_equal(viya_token(), "env-token")
@@ -195,4 +189,41 @@ test_that("viya_login() surfaces the hint when no URL is configured outside Work
   withr::local_envvar(VIYA_URL = "", POSIT_PRODUCT = "", RS_SERVER_ADDRESS = "")
   withr::local_options(viyar.url = NULL)
   expect_error(viya_login(), "Posit Workbench session")
+})
+
+test_that("an expired VIYA_TOKEN warns and falls through to the next sign-in method", {
+  withr::local_envvar(VIYA_TOKEN = mk_jwt(as.numeric(Sys.time()) - 3600))
+  local_token_cache()
+  .token_cache$tok <- "cached-tok"
+  .token_cache$exp <- Sys.time() + 3600
+  expect_warning(out <- viya_token(), "VIYA_TOKEN expired")
+  expect_equal(out, "cached-tok")
+})
+
+test_that("an unexpired VIYA_TOKEN is returned as before", {
+  tok <- mk_jwt(as.numeric(Sys.time()) + 3600)
+  withr::local_envvar(VIYA_TOKEN = tok)
+  expect_equal(viya_token(), tok)
+})
+
+test_that("with nothing else available, the error says VIYA_TOKEN expired", {
+  withr::local_envvar(VIYA_TOKEN = mk_jwt(as.numeric(Sys.time()) - 3600),
+                      VIYA_URL = "", POSIT_PRODUCT = "", RS_SERVER_ADDRESS = "")
+  local_token_cache()
+  expect_error(suppressWarnings(viya_token()), "VIYA_TOKEN is set but expired")
+})
+
+test_that("during a render, the no-token error explains the fresh process and the fixes", {
+  withr::local_envvar(POSIT_PRODUCT = "", RS_SERVER_ADDRESS = "")
+  withr::local_options(knitr.in.progress = TRUE)
+  msg <- .viya_no_token_error()
+  expect_match(msg, "Quarto/knitr render", fixed = TRUE)
+  expect_match(msg, "viya_login(url", fixed = TRUE)
+  expect_match(msg, "VIYA_TOKEN", fixed = TRUE)
+})
+
+test_that("outside a render, the no-token error keeps its short form", {
+  withr::local_envvar(POSIT_PRODUCT = "", RS_SERVER_ADDRESS = "")
+  withr::local_options(knitr.in.progress = NULL)
+  expect_false(grepl("Quarto", .viya_no_token_error()))
 })

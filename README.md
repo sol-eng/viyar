@@ -238,7 +238,9 @@ Workbench:
   rejected on some servers (the browser shows "The request is invalid").
   Ask your administrator for a registered public client and override
   them: `viya_login(client_id = "my-client", redirect_uri = NULL)`.
-  It needs an interactive session; use `VIYA_TOKEN` in scripts.
+  It needs an interactive session, but it saves the login, so scripts
+  and `quarto render` on the same machine can use it (see
+  [Rendering Quarto documents](#rendering-quarto-documents)).
 - Posit Connect: obtain a viewer token with connectapi and pass it:
   `viya_session(token = viewer_token)`.
 - Anywhere: set `VIYA_TOKEN`.
@@ -293,8 +295,34 @@ viya_login(url = "https://viya.example.com", client_id = "my-client",
 ```
 
 Without `refresh_token`, you have to log in again whenever the token
-expires. Skip all of this if you use Workbench managed OAuth or set
-`VIYA_TOKEN`.
+expires, and the login can't be saved for `quarto render`. Skip all of
+this if you use Workbench managed OAuth or set `VIYA_TOKEN`.
+
+### Rendering Quarto documents
+
+`quarto render` runs each document in a new R process, which can't open
+a browser to sign in. How that process gets a token depends on where it
+runs:
+
+- **Workbench:** nothing to do. The render uses the Workbench
+  integration.
+- **Your own computer:** run `viya_login()` once in the R console.
+  viyar saves the login's refresh token in
+  `tools::R_user_dir("viyar", "config")`, readable only by your user
+  account. Later renders use it to get a new access token, and also take
+  the Viya URL from it if you have saved only one login. Run `viya_login()`
+  again when your Viya administrator's refresh-token lifetime runs out.
+  `viya_logout()` deletes the saved login;
+  `options(viyar.persist = FALSE)` stops viyar from saving it.
+- **CI or Posit Connect:** set `VIYA_TOKEN` and `VIYA_URL` in the
+  environment. viyar does not refresh `VIYA_TOKEN`. If it has expired,
+  viyar warns and tries the other ways to sign in.
+
+When a render fails, the error says what went wrong and what to try. A
+failed `{sas}` chunk shows the SAS log's `ERROR` lines. If the log has no
+`ERROR` line, an earlier chunk probably failed: SAS keeps a session in
+error state, so start a new `viya_session()`. Add `#| viya.error: true`
+to a chunk to keep rendering and show the log instead.
 
 ## Installation
 

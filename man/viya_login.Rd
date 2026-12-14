@@ -8,7 +8,8 @@ viya_login(
   url = viya_config()$url,
   client_id = "vscode-positron",
   redirect_uri = "urn:ietf:wg:oauth:2.0:oob",
-  scope = "openid"
+  scope = "openid",
+  persist = getOption("viyar.persist", TRUE)
 )
 }
 \arguments{
@@ -30,6 +31,10 @@ entirely and rely on the server's registered default for
 `client_id`, if you know that's what your deployment expects.}
 
 \item{scope}{OAuth scopes to request.}
+
+\item{persist}{Save the refresh token to disk so later R sessions and
+`quarto render` runs can sign in without a browser. Defaults to the
+`viyar.persist` option, or `TRUE`.}
 }
 \value{
 The access token (character scalar), invisibly.
@@ -42,6 +47,22 @@ access token. The token (and refresh token, if issued) is cached and
 picked up automatically by [viya_token()] and [viya_session()] for the
 rest of the R session, refreshing itself silently as it nears expiry.
 }
+\details{
+By default the refresh token is also saved to disk (see the "Saved
+logins" section), so later R sessions -- including the one
+`quarto render` starts for each document -- sign in without a browser.
+}
+\section{Saved logins}{
+
+The refresh token is written to
+`tools::R_user_dir("viyar", "config")/credentials.json` (override with
+the `viyar.credentials_file` option), readable only by your user
+account, one entry per Viya URL. Access tokens are never saved. The
+login lasts as long as SAS Logon keeps the refresh token valid, which
+your Viya administrator sets. Delete it with [viya_logout()], or turn
+saving off with `options(viyar.persist = FALSE)`.
+}
+
 \section{If SAS Logon answers "The request is invalid"}{
 
 The browser page gives no hint of the cause. It usually means SAS Logon
@@ -55,8 +76,10 @@ override one or both arguments, for example
 \section{Non-interactive sessions}{
 
 `viya_login()` needs you to paste a code back, so it errors in a
-non-interactive session (`Rscript`, `quarto render`). Set the
-`VIYA_TOKEN` environment variable there instead.
+non-interactive session (`Rscript`, `quarto render`). Run it once in
+an interactive console instead: the saved login is then used by those
+sessions. On CI or Posit Connect, set the `VIYA_TOKEN` environment
+variable.
 }
 
 \examples{

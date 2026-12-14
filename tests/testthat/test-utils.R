@@ -132,3 +132,16 @@ test_that(".jwt_exp returns NA for a non-JWT or malformed token", {
   expect_true(is.na(.jwt_exp("not-a-jwt")))
   expect_true(is.na(.jwt_exp("")))
 })
+
+test_that("a 401 adds a hint naming the token and the fix, even with a non-JSON body", {
+  h <- list(token = "t", base = "https://viya.example.com")
+  httr2::local_mocked_responses(function(req)
+    httr2::response(status = 401, body = charToRaw("Unauthorized")))
+  expect_error(httr2::req_perform(.viya_req(h, "/compute/contexts")),
+               "rejected the access token.*viya_login\\(\\)")
+})
+
+test_that("a non-401 error gets no token hint", {
+  resp <- httr2::response_json(status = 404, body = list(message = "Not found"))
+  expect_equal(.viya_error_body(resp), "Not found")
+})
