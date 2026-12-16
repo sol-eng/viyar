@@ -2,6 +2,23 @@
 
 **Work with SAS Viya from R**
 
+> [!IMPORTANT]
+> **viyar is moving into [r2sas](https://github.com/sol-eng/r2sas).**
+> r2sas has viyar's `viya_*()` functions with the same names and arguments.
+> It also runs SAS 9.4, locally or over SSH, and adds more SAS Viya services.
+> New features and fixes go into r2sas, not viyar.
+>
+> To move your code, install r2sas and change `library(viyar)` to
+> `library(r2sas)`:
+>
+> ```r
+> pak::pak("sol-eng/r2sas")
+> ```
+>
+> To see what changed, read r2sas's
+> [Coming from viyar](https://github.com/sol-eng/r2sas/blob/main/vignettes/from-viyar.Rmd)
+> guide.
+
 `viyar` addresses the missing piece in the R – SAS Viya integration:
 
 |            | CAS | Compute (SAS code, PROCs) | Runtime deps |
